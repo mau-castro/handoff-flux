@@ -1,0 +1,13 @@
+{
+  "profile": "balanced",
+  "delegationPercent": 75,
+  "maxParallel": 2,
+  "allowImplementation": true,
+  "model": "adaptive",
+  "timeoutSeconds": 240,
+  "codex5hBudget": 5,
+  "codexWeeklyBudget": 2,
+  "antigravityWeeklyBudget": 20,
+  "repairAttempts": 2,
+  "lastResort": "ollama"
+}

@@ -1,0 +1,12 @@
+.agent-budget-poc.json
+project-config.json
+quotas.json
+state.json
+state.json.*
+*.metrics.jsonl
+*.lock
+*.log
+.env
+.env.*
+node_modules/
+worker-checkout/

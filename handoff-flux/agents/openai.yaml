@@ -1,0 +1,7 @@
+interface:
+  display_name: "HandoffFlux (PoC)"
+  short_description: "Delega y mide consumo con respaldo local"
+  default_prompt: "$handoff-flux desarrolla este proyecto con delegación del 60 % y selección adaptativa."
+policy:
+  allow_implicit_invocation: false
+

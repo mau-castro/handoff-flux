@@ -1,0 +1,26 @@
+{
+  "approved": false,
+  "checkpoint": false,
+  "checkout": "../worker-checkout",
+  "localModel": "qwen2.5-coder:7b",
+  "localCpu": true,
+  "tasks": [
+    {
+      "id": "fix-total",
+      "instructions": "Implement the total as price multiplied by quantity. Keep the test unchanged and run the approved verification command.",
+      "paths": ["src/counter.mjs"],
+      "complexity": "low",
+      "verify": {
+        "command": "node",
+        "args": ["--test", "test/counter.test.mjs"]
+      },
+      "localEdits": [
+        {
+          "file": "src/counter.mjs",
+          "find": "return price + quantity;",
+          "replace": "return price * quantity;"
+        }
+      ]
+    }
+  ]
+}
