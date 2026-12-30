@@ -1,13 +1,15 @@
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
+import { trustedExecutable } from './security.mjs';
 
 const run = promisify(execFile);
 const windows = process.platform === 'win32';
 
-function codexLimits() {
+async function codexLimits() {
+  const executable = await trustedExecutable(windows ? 'codex.exe' : 'codex');
   return new Promise((resolve, reject) => {
-    const child = spawn(windows ? 'codex.exe' : 'codex', ['app-server', '--stdio'], {
+    const child = spawn(executable, ['app-server', '--stdio'], {
       stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
     });
     const lines = createInterface({ input: child.stdout });
@@ -59,7 +61,8 @@ async function codexStatus() {
 }
 
 async function antigravityStatus() {
-  const { stdout } = await run(windows ? 'agy.exe' : 'agy', ['-p', '/usage', '--output-format', 'json', '--print-timeout', '15s'], {
+  const executable = await trustedExecutable(windows ? 'agy.exe' : 'agy');
+  const { stdout } = await run(executable, ['-p', '/usage', '--output-format', 'json', '--print-timeout', '15s'], {
     timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true,
   });
   const result = JSON.parse(stdout);

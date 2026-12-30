@@ -10,3 +10,8 @@ state.json.*
 .env.*
 node_modules/
 worker-checkout/
+.handoff-flux/
+plan.json
+handoff-*.txt
+*-ledger.json
+*-state.json

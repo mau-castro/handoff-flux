@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { trustedExecutable } from './security.mjs';
 
 const run = promisify(execFile);
 const dirOption = process.argv.indexOf('--dir');
@@ -113,7 +114,8 @@ async function queryOllama(prepared) {
 async function queryAntigravity(prepared, schemaFile, targetDir) {
   await mkdir(targetDir, { recursive: true });
   const start = performance.now();
-  const result = await run(process.platform === 'win32' ? 'agy.exe' : 'agy', [
+  const executable = await trustedExecutable(process.platform === 'win32' ? 'agy.exe' : 'agy', targetDir);
+  const result = await run(executable, [
     '-p', proposalPrompt(prepared),
     '--model', 'gemini-helium-low',
     '--mode', 'plan',

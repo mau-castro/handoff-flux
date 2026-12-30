@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { continuationRoute } from './budget.mjs';
 import { loadSettings } from './configure.mjs';
+import { trustedExecutable, inside, sandboxedVerification, assertVerificationSandbox, safeVerificationFailure, assertUnchangedHead, gitIdentity, assertVisibleIndex } from './security.mjs';
 
 const run = promisify(execFile);
 const { values } = parseArgs({ options: {
@@ -21,16 +22,25 @@ const plan = JSON.parse(raw);
 if (plan.approved !== true || plan.checkpoint !== true || !Array.isArray(plan.tasks) || !plan.tasks.length) throw new Error('Se requiere un plan aprobado, con checkpoints locales autorizados y tareas concretas.');
 const checkout = await realpath(path.resolve(path.dirname(planFile), plan.checkout));
 const workDir = path.dirname(stateFile);
+if ([planFile, configFile, ledgerFile, stateFile, workDir].some(file => inside(checkout, file))) throw new Error('Guarda el plan, configuración, ledger y estado fuera del checkout aislado.');
 await mkdir(workDir, { recursive: true });
+for (const file of [planFile, configFile, ledgerFile, stateFile, workDir]) {
+  const resolved = await realpath(file).catch(async error => {
+    if (error.code !== 'ENOENT') throw error;
+    return path.join(await realpath(path.dirname(file)), path.basename(file));
+  });
+  if (inside(checkout, resolved)) throw new Error('Un archivo de control resuelve dentro del checkout aislado.');
+}
 const recordFile = `${stateFile}.metrics.jsonl`;
 const config = await loadSettings(configFile, checkout);
 if (!config.allowImplementation || config.delegationPercent === 0) throw new Error('La implementación delegada está desactivada.');
 const hash = createHash('sha256').update(raw).digest('hex');
+const gitExecutable = await trustedExecutable('git', checkout);
 const lockFile = `${stateFile}.lock`;
 const lock = await open(lockFile, 'wx');
 await lock.writeFile(String(process.pid));
 
-const git = args => run('git', ['-C', checkout, ...args], { maxBuffer: 2 * 1024 * 1024 });
+const git = args => run(gitExecutable, ['-C', checkout, '-c', 'core.fsmonitor=false', '-c', 'core.ignoreStat=false', ...args], { maxBuffer: 2 * 1024 * 1024 });
 const head = async () => (await git(['rev-parse', 'HEAD'])).stdout.trim();
 const changes = async () => (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'])).stdout.split('\0').filter(Boolean).map(entry => entry.slice(3));
 const safePath = name => typeof name === 'string' && name && !path.posix.isAbsolute(name) && !path.win32.isAbsolute(name) && !name.includes('\\') && !name.split('/').some(part => part === '..' || part === '.' || part === '.git');
@@ -50,11 +60,12 @@ async function refreshBudget() {
 }
 
 async function verify(task) {
+  await assertVerificationSandbox(checkout, planFile);
   try {
-    const result = await run(task.verify.command, task.verify.args, { cwd: checkout, timeout: config.timeoutSeconds * 1000, maxBuffer: 2 * 1024 * 1024 });
-    return { ok: true, output: result.stdout.slice(-4000) };
+    await sandboxedVerification(task.verify.command, task.verify.args, checkout, config.timeoutSeconds * 1000);
+    return { ok: true };
   } catch (error) {
-    return { ok: false, output: `${error.stdout ?? ''}\n${error.stderr ?? ''}`.slice(-4000) };
+    return { ok: false, diagnostic: safeVerificationFailure(error) };
   }
 }
 
@@ -88,7 +99,8 @@ async function local(task) {
     if (!safePath(file) || !allowed(task, file) || typeof find !== 'string' || !find || typeof replace !== 'string') throw new Error('Edición local inválida.');
     const target = await realpath(path.join(checkout, file));
     const relative = path.relative(checkout, target);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Ruta local fuera del checkout.');
+    const canonical = relative.split(path.sep).join('/');
+    if (!inside(checkout, target) || !safePath(canonical) || !allowed(task, canonical)) throw new Error('La ruta local resuelve fuera del alcance aprobado.');
     const content = pending.get(target) ?? await readFile(target, 'utf8');
     if (content.indexOf(find) < 0 || content.indexOf(find) !== content.lastIndexOf(find)) throw new Error('El contenido base no coincide de forma única con el plan.');
     pending.set(target, content.replace(find, () => replace));
@@ -108,6 +120,10 @@ try {
   }
   state = await haveFile(stateFile) ? JSON.parse(await readFile(stateFile, 'utf8')) : { planHash: hash, head: await head(), completed: [], status: 'ready' };
   if (state.planHash !== hash || state.head !== await head() || (await changes()).length) throw new Error('El plan, checkpoint o checkout cambió; requiere revisión antes de reanudar.');
+  const initialIdentity = await gitIdentity(git);
+  await assertUnchangedHead(git, state.checkpointIdentity ?? initialIdentity);
+  state.checkpointIdentity = initialIdentity;
+  if (state.completed.length < plan.tasks.length) await assertVerificationSandbox(checkout, planFile);
   for (const task of plan.tasks) {
     if (state.completed.some(item => item.id === task.id)) continue;
     if (await haveFile(`${stateFile}.stop`)) { state.status = 'paused'; await save(); break; }
@@ -115,29 +131,45 @@ try {
     let route = continuationRoute(ledger, config.lastResort, Boolean(task.localEdits?.length));
     if (route === 'pending') { state.status = 'paused'; state.reason = 'Cuotas no disponibles para continuar de forma autorizada'; await save(); break; }
     state.status = 'running'; state.activeTask = task.id; state.activeAgent = route; delete state.reason; await save();
+    const taskHead = state.checkpointIdentity;
+    await assertUnchangedHead(git, taskHead);
     let result;
     try { result = route === 'antigravity' ? await delegate(task, false) : await local(task); }
     catch (error) {
+      await assertUnchangedHead(git, taskHead);
       if (route !== 'ollama' || config.lastResort !== 'antigravity' || (await changes()).length || continuationRoute(await refreshBudget(), 'ollama', false) !== 'antigravity') throw error;
       route = 'antigravity';
       state.activeAgent = route; await save();
       result = await delegate(task, false);
     }
-    if (!(await changes()).every(file => allowed(task, file))) throw new Error(`Cambios fuera del alcance en ${task.id}; se conserva el checkout.`);
+    await assertUnchangedHead(git, taskHead);
+    if (result.status === 'HEAD_CHANGED' || !(await changes()).every(file => allowed(task, file))) throw new Error(`Cambios fuera del alcance en ${task.id}; se conserva el checkout.`);
     let verification = await verify(task);
+    await assertUnchangedHead(git, taskHead);
     for (let attempt = 0; route === 'antigravity' && !verification.ok && result.status !== 'SCOPE_VIOLATION' && attempt < config.repairAttempts; attempt++) {
       if (continuationRoute(await refreshBudget(), config.lastResort, false) !== 'antigravity') break;
-      result = await delegate(task, true, verification.output);
+      result = await delegate(task, true, verification.diagnostic);
+      await assertUnchangedHead(git, taskHead);
       if (!(await changes()).every(file => allowed(task, file))) throw new Error(`Reparación fuera del alcance en ${task.id}; se conserva el checkout.`);
       verification = await verify(task);
+      await assertUnchangedHead(git, taskHead);
     }
     const modified = await changes();
     if (!verification.ok || !['SUCCESS', 'NO_CHANGES'].includes(result.status) || !modified.every(file => allowed(task, file))) throw new Error(`La tarea ${task.id} requiere revisión; se conserva el checkout.`);
     if (modified.length) {
-      await git(['add', '--', ...modified]);
-      await git(['-c', 'user.name=Agent Budget PoC', '-c', 'user.email=agent-budget-poc@example.invalid', 'commit', '-m', `Checkpoint aprobado: ${task.id}`]);
+      await assertUnchangedHead(git, taskHead);
+      await git(['--literal-pathspecs', 'add', '--', ...modified]);
+      const staged = (await git(['diff', '--cached', '--name-only', '-z', '--no-renames'])).stdout.split('\0').filter(Boolean);
+      if (!staged.every(file => allowed(task, file))) throw new Error('El índice Git contiene cambios fuera del alcance.');
+      await git(['-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Agent Budget PoC', '-c', 'user.email=agent-budget-poc@example.invalid', 'commit', '-m', `Checkpoint aprobado: ${task.id}`]);
+      const finalIdentity = await gitIdentity(git);
+      const parent = (await git(['rev-parse', 'HEAD^'])).stdout.trim();
+      const committed = (await git(['diff', '--name-only', '-z', '--no-renames', taskHead.head, finalIdentity.head])).stdout.split('\0').filter(Boolean);
+      if (parent !== taskHead.head || finalIdentity.ref !== taskHead.ref || finalIdentity.gitDir !== taskHead.gitDir || finalIdentity.root !== taskHead.root || !committed.every(file => allowed(task, file))) throw new Error('Checkpoint Git inesperado. Se conserva para revisión, sin dar por aceptada la tarea.');
+      await assertVisibleIndex(git);
     }
     state.head = await head();
+    state.checkpointIdentity = await gitIdentity(git);
     state.completed.push({ id: task.id, agent: route, checkpoint: state.head, verified: true, modified, result: { model: result.model, seconds: result.seconds, usage: result.usage ?? null, inputTokens: result.inputTokens ?? null, outputTokens: result.outputTokens ?? null } });
     delete state.activeTask; delete state.activeAgent;
     state.status = 'running';
