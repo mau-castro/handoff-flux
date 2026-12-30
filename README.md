@@ -5,9 +5,12 @@
 HandoffFlux is an explicitly invoked Codex skill for distributing development work between **Codex**, **Google Antigravity**, and optionally **Ollama**. Set a delegation target, give each cloud agent a quota budget, and keep an approved development plan moving through an independent local supervisor.
 
 ![Status: proof of concept](https://img.shields.io/badge/status-proof%20of%20concept-orange) ![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white) ![Validated on Windows](https://img.shields.io/badge/validated-Windows-0078D4) ![Dependencies: zero npm packages](https://img.shields.io/badge/npm%20dependencies-0-brightgreen)
+![License: MIT](https://img.shields.io/badge/license-MIT-blue)
+
+Documentation reviewed **December 29, 2026** (local Windows date).
 
 > [!IMPORTANT]
-> HandoffFlux is a proof of concept. Use it only with trusted projects and approved commands. Verification requires Codex's native sandbox and stops if isolation cannot be confirmed; Git worktrees provide change isolation on their own. See [security and privacy](#security-and-privacy) before running it.
+> HandoffFlux is a proof of concept. Use it only with trusted projects and approved commands. Verification requires Codex's native sandbox and stops if isolation cannot be confirmed. Git worktrees separate changes and do not provide a security boundary. See [security and privacy](#security-and-privacy) before running it.
 
 ## How it works
 
@@ -59,6 +62,22 @@ Install or update the following tools. HandoffFlux itself requires no npm packag
 
 The original PoC was validated on Windows with Node.js 24, Codex CLI 0.167.0, Antigravity CLI 1.6.3 and Ollama 0.34.0. Security verification uses a compatible Codex native sandbox (Windows MXC was tested with the installed Codex executable). If the native sandbox or its permission profile is unavailable, the independent supervisor pauses rather than executing unsandboxed tests. Broader platform testing is still pending. See [Codex Windows sandbox deployment](https://learn.chatgpt.com/docs/enterprise/windows-deployment) and [permission profiles](https://learn.chatgpt.com/docs/permissions).
 
+On Windows, the scripts require the actual `codex.exe` and `agy.exe` on `PATH`. An npm `codex.cmd` shim alone is insufficient. Check with `Get-Command codex.exe, agy.exe` in PowerShell. If Codex was installed through npm and `codex.exe` is missing from `PATH`, locate the native executable in the installed package:
+
+```powershell
+$package = Join-Path (npm root -g) '@openai\codex'
+Get-ChildItem -LiteralPath $package -Filter codex.exe -Recurse -File |
+  Select-Object -ExpandProperty FullName
+```
+
+Choose the executable for your architecture from that trusted installation. Add its **containing directory** to the current terminal's `PATH`, then restart Codex from that environment if it needs the same setting:
+
+```powershell
+$codexBin = '<directory containing codex.exe>'
+$env:Path = "$codexBin;$env:Path"
+Get-Command codex.exe, agy.exe
+```
+
 ### 2. Connect your agent sessions
 
 Each provider uses its own authenticated CLI installation. Complete the sign-in flow once on the machine where HandoffFlux will run. Your account credentials remain in the provider's authentication storage.
@@ -91,7 +110,7 @@ agy models
 agy usage --json
 ```
 
-The browser sign-in connects your Google account. The model list shows which model IDs you can select, and the usage command shows available quota information. HandoffFlux uses the account's existing CLI session to launch delegated tasks. See [Antigravity authentication](https://antigravity.google/docs/install/?tab=cli) and [CLI commands](https://antigravity.google/docs/cli/reference/).
+The browser sign-in connects your Google account. The model list shows which model IDs you can select, and the usage command shows available quota information. HandoffFlux uses the account's existing CLI session to launch delegated tasks. Account quota visibility depends on the authentication method; API-key sessions may not expose account quotas. See [Antigravity authentication](https://antigravity.google/docs/install/?tab=cli), [CLI commands](https://antigravity.google/docs/cli/reference/) and [model quotas](https://antigravity.google/docs/cli/commands/usage/).
 
 #### C. Ollama — optional local model
 
@@ -155,7 +174,7 @@ The skill walks you through the available options. Select a profile first and pe
 | Conservative | 25% | 1 |
 | Balanced (default) | 60% | 2 |
 | Aggressive | 80% | 3 |
-| Custom | 0–100% | Your choice |
+| Custom overrides | 0–100% | Your choice |
 
 <details>
 <summary><strong>All configurable options</strong></summary>
@@ -173,7 +192,7 @@ The skill walks you through the available options. Select a profile first and pe
 | `timeoutSeconds` | Time limit for an individual delegated execution. |
 | `lastResort` | Preferred continuation strategy when Codex reaches its limit: `ollama`, `antigravity`, or `none`. |
 
-You can leave quota caps disabled (`null` in JSON or `off` in the wizard). A configured budget of `5` means five percentage points of account quota consumption; for example, a remaining-quota reading moving from 72% to 67% reaches that budget. It does not represent five percent of tokens, dollars, or the remaining balance.
+Quota caps default to disabled (`null` in JSON or `off` in the wizard). Set the Codex caps if you want the supervisor to recognize a configured consumption threshold. A budget of `5` means five percentage points of account quota consumption. For example, a remaining-quota reading moving from 72% to 67% reaches that budget. This does not represent five percent of tokens, dollars, or the remaining balance.
 
 </details>
 
@@ -197,7 +216,7 @@ For automated setup, generate a config directly. These values are examples for a
 node .\handoff-flux\scripts\configure.mjs --delegation 75 --parallel 2 --codex-5h 5 --codex-weekly 2 --antigravity-weekly 20 --repairs 2 --last-resort ollama --output $config
 ```
 
-See the [example configuration](examples/config.example.json). All options can be adjusted later.
+See the [example configuration](examples/config.example.json). Other command-line options include `--profile`, `--implementation true|false`, `--model <id>`, and `--timeout <seconds>`. All options can be adjusted later.
 
 ### 5. Run a small test
 
@@ -406,4 +425,8 @@ handoff-flux/
 
 HandoffFlux is in active proof-of-concept development. Synthetic tests have validated Antigravity continuation after the coordinator's configured limit, exact Ollama fallback, routing, checkpoint persistence, and the four security controls on Windows. Representative real-project benchmarks and broader platform/security review remain open.
 
-License selection is pending.
+## License
+
+HandoffFlux is available under the [MIT License](LICENSE). The license requires the copyright and permission notices to be retained in copies or substantial portions of the software. Visible credit in a product is appreciated but is not required by MIT.
+
+Created by [@mau-castro](https://github.com/mau-castro).
